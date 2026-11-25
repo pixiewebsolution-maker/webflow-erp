@@ -1,0 +1,26 @@
+{
+  "name": "wtflo-crm",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.23.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "turbo run dev dev:worker",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @wtflo/db generate",
+    "db:migrate": "pnpm --filter @wtflo/db migrate:dev",
+    "db:deploy": "pnpm --filter @wtflo/db migrate:deploy",
+    "db:studio": "pnpm --filter @wtflo/db studio",
+    "services:start": "powershell -ExecutionPolicy Bypass -File scripts/dev-services.ps1",
+    "seed:demo": "node apps/api/scripts/seed-demo.mjs"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.10",
+    "typescript": "~6.0.3"
+  }
+}

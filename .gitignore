@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+out/
+coverage/
+.turbo/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+packages/db/src/generated/
+logs/
+*.log
+.DS_Store
+
+# Local dev tools (cloudflared tunnel)
+.tools/

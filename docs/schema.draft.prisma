@@ -1,0 +1,503 @@
+// DRAFT schema for planning. Moves to packages/db/prisma/schema.prisma in Phase 0.
+// Conventions: cuid ids, UTC timestamps, every tenant table has workspaceId.
+// Encrypted columns (suffix "Enc") hold AES-256-GCM ciphertext.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Identity & tenancy ─────────────────────────
+
+model User {
+  id              String       @id @default(cuid())
+  email           String       @unique
+  passwordHash    String?
+  name            String
+  avatarUrl       String?
+  timezone        String       @default("UTC")
+  emailVerifiedAt DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  memberships     Membership[]
+  sessions        Session[]
+  googleCalendar  GoogleCalendarConnection?
+  availability    AvailabilitySchedule[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  userAgent  String?
+  ip         String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique            // used in booking URLs
+  timezone  String   @default("UTC")
+  currency  String   @default("USD")
+  settings  Json     @default("{}")     // e.g. agentsSeeOnlyOwnLeads
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  invitations Invitation[]
+  pipelines   Pipeline[]
+  leads       Lead[]
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  AGENT
+}
+
+model Membership {
+  id          String    @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        Role      @default(AGENT)
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+}
+
+model Invitation {
+  id          String    @id @default(cuid())
+  workspaceId String
+  email       String
+  role        Role      @default(AGENT)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────── Pipelines & leads ─────────────────────────
+
+model Pipeline {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  name           String
+  isDefault      Boolean   @default(false)
+  assignmentMode String    @default("NONE")   // NONE | ROUND_ROBIN | FIXED
+  assigneeIds    String[]                     // members in the rotation
+  lastAssigneeIx Int       @default(-1)
+  createdAt      DateTime  @default(now())
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  stages         Stage[]
+  leads          Lead[]
+}
+
+model Stage {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  pipelineId    String
+  name          String
+  color         String   @default("#64748b")
+  position      Int
+  kind          String   @default("OPEN")     // OPEN | WON | LOST
+  capiEventName String?                        // e.g. "QualifiedLead", "Schedule", "Purchase"
+  pipeline      Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  leads         Lead[]
+
+  @@index([pipelineId, position])
+}
+
+enum LeadSource {
+  META
+  BOOKING
+  MANUAL
+  IMPORT
+  WHATSAPP
+  API
+}
+
+model Lead {
+  id            String     @id @default(cuid())
+  workspaceId   String
+  pipelineId    String
+  stageId       String
+  ownerId       String?                         // assigned agent (User.id)
+  firstName     String?
+  lastName      String?
+  email         String?
+  phone         String?                         // stored E.164
+  company       String?
+  source        LeadSource
+  score         Int        @default(0)
+  value         Decimal?   @db.Decimal(12, 2)
+  position      Float      @default(0)          // order within the stage column
+  customFields  Json       @default("{}")       // keyed by CustomField.key
+  // attribution
+  metaLeadId    String?
+  metaFormId    String?
+  metaPageId    String?
+  metaAdId      String?
+  metaAdsetId   String?
+  metaCampaignId String?
+  utm           Json?
+  // lifecycle
+  stageEnteredAt DateTime  @default(now())
+  lastActivityAt DateTime  @default(now())
+  wonAt         DateTime?
+  lostAt        DateTime?
+  lostReason    String?
+  deletedAt     DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  workspace     Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  pipeline      Pipeline   @relation(fields: [pipelineId], references: [id])
+  stage         Stage      @relation(fields: [stageId], references: [id])
+  activities    Activity[]
+  tasks         Task[]
+  tags          LeadTag[]
+  bookings      Booking[]
+  messages      WhatsAppMessage[]
+
+  @@unique([workspaceId, metaLeadId])
+  @@index([workspaceId, stageId, position])
+  @@index([workspaceId, email])
+  @@index([workspaceId, phone])
+  @@index([workspaceId, ownerId])
+}
+
+model CustomField {
+  id          String  @id @default(cuid())
+  workspaceId String
+  key         String                        // e.g. "budget"
+  label       String
+  type        String                        // TEXT | NUMBER | SELECT | MULTISELECT | DATE | BOOLEAN | URL
+  options     Json?                         // for SELECT types
+  position    Int     @default(0)
+
+  @@unique([workspaceId, key])
+}
+
+model Tag {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  color       String    @default("#64748b")
+  leads       LeadTag[]
+
+  @@unique([workspaceId, name])
+}
+
+model LeadTag {
+  leadId String
+  tagId  String
+  lead   Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  tag    Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([leadId, tagId])
+}
+
+// Timeline: notes, stage changes, calls, emails, WhatsApp, bookings, system events.
+model Activity {
+  id          String   @id @default(cuid())
+  workspaceId String
+  leadId      String
+  actorId     String?                        // null = system
+  type        String                         // NOTE | STAGE_CHANGED | ASSIGNED | BOOKING_CREATED | WHATSAPP_IN | ...
+  payload     Json     @default("{}")
+  createdAt   DateTime @default(now())
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, createdAt])
+}
+
+model Task {
+  id          String    @id @default(cuid())
+  workspaceId String
+  leadId      String?
+  assigneeId  String?
+  title       String
+  dueAt       DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  lead        Lead?     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, assigneeId, completedAt])
+}
+
+// Rule-based scoring: e.g. { field: "customFields.budget", op: "gte", value: 5000, points: 20 }
+model ScoringRule {
+  id          String  @id @default(cuid())
+  workspaceId String
+  name        String
+  condition   Json
+  points      Int
+  active      Boolean @default(true)
+}
+
+// ───────────────────────── Meta ─────────────────────────
+
+model MetaConnection {
+  id             String    @id @default(cuid())
+  workspaceId    String    @unique
+  fbUserId       String
+  fbUserName     String?
+  userTokenEnc   String
+  tokenExpiresAt DateTime?
+  connectedById  String
+  createdAt      DateTime  @default(now())
+  pages          MetaPage[]
+}
+
+model MetaPage {
+  id            String         @id @default(cuid())
+  workspaceId   String
+  connectionId  String
+  pageId        String
+  name          String
+  pageTokenEnc  String
+  subscribed    Boolean        @default(false)
+  connection    MetaConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  forms         MetaLeadForm[]
+
+  @@unique([workspaceId, pageId])
+  @@index([pageId])                            // webhook lookup
+}
+
+model MetaLeadForm {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  metaPageId    String
+  formId        String
+  name          String
+  active        Boolean   @default(true)
+  pipelineId    String?
+  stageId       String?
+  fieldMapping  Json      @default("{}")       // { "full_name": "name", "email": "email", "what_is_your_budget": "customFields.budget" }
+  lastSyncedAt  DateTime?
+  page          MetaPage  @relation(fields: [metaPageId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, formId])
+}
+
+model MetaWebhookEvent {
+  id          String    @id @default(cuid())
+  workspaceId String?
+  payload     Json
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | FAILED | IGNORED
+  error       String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+}
+
+model CapiConfig {
+  id            String   @id @default(cuid())
+  workspaceId   String   @unique
+  datasetId     String
+  accessTokenEnc String
+  testEventCode String?
+  enabled       Boolean  @default(true)
+}
+
+model CapiEvent {
+  id          String   @id @default(cuid())
+  workspaceId String
+  leadId      String
+  eventName   String
+  eventId     String                         // `${leadId}:${stageId}` for dedupe
+  status      String   @default("PENDING")   // PENDING | SENT | FAILED
+  request     Json
+  response    Json?
+  attempts    Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@unique([workspaceId, eventId])
+}
+
+// ───────────────────────── Calendar & booking ─────────────────────────
+
+model GoogleCalendarConnection {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  googleEmail      String
+  refreshTokenEnc  String
+  accessTokenEnc   String?
+  accessExpiresAt  DateTime?
+  busyCalendarIds  String[]                   // calendars checked for conflicts
+  targetCalendarId String   @default("primary")
+  createdAt        DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// weeklyHours: { "mon": [["09:00","13:00"],["14:00","18:00"]], "tue": [...], ... }
+model AvailabilitySchedule {
+  id          String   @id @default(cuid())
+  workspaceId String
+  userId      String
+  name        String   @default("Working hours")
+  timezone    String
+  weeklyHours Json
+  isDefault   Boolean  @default(true)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  overrides   DateOverride[]
+}
+
+model DateOverride {
+  id         String               @id @default(cuid())
+  scheduleId String
+  date       DateTime             @db.Date
+  hours      Json                 // [] = unavailable all day
+  schedule   AvailabilitySchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleId, date])
+}
+
+model EventType {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  slug            String
+  title           String
+  description     String?
+  durationMin     Int
+  bufferBeforeMin Int      @default(0)
+  bufferAfterMin  Int      @default(0)
+  minNoticeMin    Int      @default(120)
+  maxDaysAhead    Int      @default(30)
+  slotStepMin     Int      @default(30)
+  locationType    String   @default("GOOGLE_MEET") // GOOGLE_MEET | ZOOM_LINK | PHONE | IN_PERSON | CUSTOM
+  locationValue   String?
+  hostMode        String   @default("ROUND_ROBIN") // ROUND_ROBIN | SPECIFIC | COLLECTIVE (later)
+  questions       Json     @default("[]")          // extra booking form fields
+  pipelineId      String?                          // where booked leads go
+  stageId         String?
+  sendWhatsApp    Boolean  @default(false)
+  active          Boolean  @default(true)
+  hosts           EventTypeHost[]
+  bookings        Booking[]
+
+  @@unique([workspaceId, slug])
+}
+
+model EventTypeHost {
+  eventTypeId String
+  userId      String
+  priority    Int       @default(0)
+  eventType   EventType @relation(fields: [eventTypeId], references: [id], onDelete: Cascade)
+
+  @@id([eventTypeId, userId])
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+  RESCHEDULED
+  NO_SHOW
+  COMPLETED
+}
+
+model Booking {
+  id                 String        @id @default(cuid())
+  workspaceId        String
+  eventTypeId        String?                    // null = created manually by an agent
+  hostUserId         String
+  leadId             String
+  title              String
+  startAt            DateTime
+  endAt              DateTime
+  blockedStart       DateTime                   // startAt - bufferBefore (used by the overlap constraint)
+  blockedEnd         DateTime                   // endAt + bufferAfter
+  customerTimezone   String
+  status             BookingStatus @default(CONFIRMED)
+  answers            Json          @default("{}")
+  meetingUrl         String?
+  googleEventId      String?
+  manageTokenHash    String        @unique      // reschedule/cancel link
+  rescheduledFromId  String?
+  cancelReason       String?
+  createdById        String?                    // null = booked by customer
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  eventType          EventType?    @relation(fields: [eventTypeId], references: [id])
+  lead               Lead          @relation(fields: [leadId], references: [id])
+
+  @@index([hostUserId, startAt])
+  @@index([workspaceId, startAt])
+  // + exclusion constraint added by raw SQL migration (see 02-database.md)
+}
+
+// ───────────────────────── WhatsApp ─────────────────────────
+
+model WhatsAppConnection {
+  id          String   @id @default(cuid())
+  workspaceId String   @unique
+  provider    String   @default("INHOUSE")
+  configEnc   String                         // provider credentials, shape depends on docs
+  phoneNumber String?
+  webhookSecret String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model WhatsAppMessage {
+  id          String   @id @default(cuid())
+  workspaceId String
+  leadId      String
+  direction   String                         // IN | OUT
+  body        String?
+  template    String?
+  mediaUrl    String?
+  status      String   @default("QUEUED")    // QUEUED | SENT | DELIVERED | READ | FAILED | RECEIVED
+  externalId  String?
+  sentById    String?
+  createdAt   DateTime @default(now())
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, createdAt])
+  @@index([externalId])
+}
+
+// ───────────────────────── Automation & audit ─────────────────────────
+
+// Phase 5+. trigger: LEAD_CREATED | STAGE_CHANGED | BOOKING_CREATED | ...
+model Automation {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  trigger     String
+  conditions  Json     @default("[]")
+  actions     Json     @default("[]")        // SEND_WHATSAPP | SEND_EMAIL | MOVE_STAGE | ASSIGN | CREATE_TASK
+  active      Boolean  @default(true)
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  workspaceId String
+  actorId     String?
+  action      String
+  target      String?
+  meta        Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+}
+
+model EmailLog {
+  id          String   @id @default(cuid())
+  workspaceId String?
+  to          String
+  subject     String
+  template    String
+  status      String   @default("QUEUED")
+  error       String?
+  createdAt   DateTime @default(now())
+}

@@ -1,0 +1,12 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+allowBuilds:
+  "@prisma/engines": true
+  prisma: true
+  argon2: true
+  msgpackr-extract: true
+  "@nestjs/core": false
+  sharp: false
+  unrs-resolver: false

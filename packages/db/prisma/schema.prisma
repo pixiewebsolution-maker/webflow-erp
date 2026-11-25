@@ -1,0 +1,817 @@
+// Phase 0 schema: identity, workspaces, team, sessions, tokens, audit, email log.
+// Later phases add tables from docs/schema.draft.prisma.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  AGENT
+}
+
+enum TokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String?
+  name            String
+  avatarUrl       String?
+  timezone        String    @default("UTC")
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  memberships           Membership[]
+  sessions              Session[]
+  tokens                UserToken[]
+  invitesSent           Invitation[]              @relation("InvitedBy")
+  ownedLeads            Lead[]                    @relation("LeadOwner")
+  assignedTasks         Task[]                    @relation("TaskAssignee")
+  activities            Activity[]                @relation("ActivityActor")
+  googleCalendar        GoogleCalendarConnection?
+  availabilitySchedules AvailabilitySchedule[]
+  eventTypeHosts        EventTypeHost[]
+  hostedBookings        Booking[]                 @relation("BookingHost")
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  userAgent  String?
+  ip         String?
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// One-time tokens for email verification and password reset. Only the SHA-256 hash is stored.
+model UserToken {
+  id        String    @id @default(cuid())
+  userId    String
+  type      TokenType
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model Workspace {
+  id                    String    @id @default(cuid())
+  name                  String
+  slug                  String    @unique
+  timezone              String    @default("UTC")
+  currency              String    @default("USD")
+  /// ISO 3166-1 alpha-2 (e.g. "IN"). Used to read phone numbers typed without a country code.
+  country               String?
+  /// When true, agents only see leads assigned to them.
+  agentsSeeOwnLeadsOnly Boolean   @default(false)
+  settings              Json      @default("{}")
+  /// End of the free trial (7 days after signup). After it, the workspace needs a subscription.
+  trialEndsAt           DateTime?
+  /// Free access given by a platform admin: full access without paying. Null = not given.
+  freeAccessAt          DateTime?
+  /// When free access ends. Null with freeAccessAt set = no end date.
+  freeAccessUntil       DateTime?
+  /// Admin-only note, e.g. "Partner agency".
+  freeAccessNote        String?
+  /// Company logo shown in the app: an https URL, or a small uploaded image as a data: URL.
+  logoUrl               String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  memberships           Membership[]
+  invitations           Invitation[]
+  auditLogs             AuditLog[]
+  pipelines             Pipeline[]
+  stages                Stage[]
+  leads                 Lead[]
+  customFields          CustomField[]
+  tags                  Tag[]
+  activities            Activity[]
+  tasks                 Task[]
+  scoringRules          ScoringRule[]
+  leadImports           LeadImport[]
+  availabilitySchedules AvailabilitySchedule[]
+  dateOverrides         DateOverride[]
+  eventTypes            EventType[]
+  bookings              Booking[]
+  metaConnection        MetaConnection?
+  metaPages             MetaPage[]
+  metaLeadForms         MetaLeadForm[]
+  subscription          Subscription?
+  payments              Payment[]
+}
+
+model Membership {
+  id                  String    @id @default(cuid())
+  workspaceId         String
+  userId              String
+  role                Role      @default(AGENT)
+  /// When this member last opened the notification bell (unread = newer than this).
+  notificationsSeenAt DateTime?
+  createdAt           DateTime  @default(now())
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id          String    @id @default(cuid())
+  workspaceId String
+  email       String
+  role        Role      @default(AGENT)
+  tokenHash   String    @unique
+  invitedById String?
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy   User?     @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, email])
+}
+
+model AuditLog {
+  id          String    @id @default(cuid())
+  workspaceId String
+  actorId     String?
+  action      String
+  target      String?
+  meta        Json      @default("{}")
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+model EmailLog {
+  id          String   @id @default(cuid())
+  workspaceId String?
+  to          String
+  subject     String
+  template    String
+  status      String   @default("QUEUED") // QUEUED | SENT | FAILED
+  error       String?
+  messageId   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+// ----------------------------- Phase 1: pipelines and leads -----------------------------
+// Every model below has workspaceId. API code queries them through PrismaService.tenant,
+// which refuses any query on these models that doesn't filter by workspaceId.
+
+enum AssignmentMode {
+  NONE
+  ROUND_ROBIN
+}
+
+enum StageKind {
+  OPEN
+  WON
+  LOST
+}
+
+enum LeadSource {
+  META
+  BOOKING
+  MANUAL
+  IMPORT
+  WHATSAPP
+  API
+}
+
+model Pipeline {
+  id             String         @id @default(cuid())
+  workspaceId    String
+  name           String
+  isDefault      Boolean        @default(false)
+  position       Int            @default(0)
+  assignmentMode AssignmentMode @default(NONE)
+  /// User ids in the round-robin rotation.
+  assigneeIds    String[]       @default([])
+  /// Round-robin counter: next assignee = assigneeIds[counter % length].
+  assignCounter  Int            @default(0)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  stages         Stage[]
+  leads          Lead[]
+
+  @@index([workspaceId, position])
+}
+
+model Stage {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  pipelineId    String
+  name          String
+  color         String    @default("#64748b")
+  position      Int
+  kind          StageKind @default(OPEN)
+  /// Conversions API event sent when a lead enters this stage (Phase 4), e.g. "QualifiedLead".
+  capiEventName String?
+  createdAt     DateTime  @default(now())
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  pipeline      Pipeline  @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  leads         Lead[]
+
+  @@index([pipelineId, position])
+  @@index([workspaceId])
+}
+
+model Lead {
+  id             String     @id @default(cuid())
+  workspaceId    String
+  pipelineId     String
+  stageId        String
+  ownerId        String?
+  firstName      String?
+  lastName       String?
+  /// Lower-cased.
+  email          String?
+  /// E.164, e.g. +919812345678.
+  phone          String?
+  company        String?
+  source         LeadSource
+  score          Int        @default(0)
+  value          Decimal?   @db.Decimal(14, 2)
+  /// Order within the stage column. A float so a card can be dropped between two others.
+  position       Float      @default(0)
+  customFields   Json       @default("{}")
+  // Attribution (filled by Meta in Phase 3)
+  metaLeadId     String?
+  metaFormId     String?
+  metaPageId     String?
+  metaAdId       String?
+  metaAdsetId    String?
+  metaCampaignId String?
+  utm            Json?
+  // Lifecycle
+  stageEnteredAt DateTime   @default(now())
+  lastActivityAt DateTime   @default(now())
+  wonAt          DateTime?
+  lostAt         DateTime?
+  lostReason     String?
+  createdById    String?
+  deletedAt      DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  workspace  Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  pipeline   Pipeline   @relation(fields: [pipelineId], references: [id])
+  stage      Stage      @relation(fields: [stageId], references: [id])
+  owner      User?      @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  tags       LeadTag[]
+  activities Activity[]
+  tasks      Task[]
+  bookings   Booking[]
+
+  @@unique([workspaceId, metaLeadId])
+  @@index([workspaceId, stageId, position])
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, email])
+  @@index([workspaceId, phone])
+  @@index([workspaceId, ownerId])
+  // Fast case-insensitive "contains" search (needs the pg_trgm extension, created in the migration).
+  @@index([firstName(ops: raw("gin_trgm_ops"))], type: Gin, map: "Lead_firstName_trgm_idx")
+  @@index([lastName(ops: raw("gin_trgm_ops"))], type: Gin, map: "Lead_lastName_trgm_idx")
+  @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, map: "Lead_email_trgm_idx")
+  @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "Lead_phone_trgm_idx")
+  @@index([company(ops: raw("gin_trgm_ops"))], type: Gin, map: "Lead_company_trgm_idx")
+}
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  SELECT
+  DATE
+  BOOLEAN
+  URL
+}
+
+model CustomField {
+  id          String          @id @default(cuid())
+  workspaceId String
+  /// Stable key used in Lead.customFields, e.g. "budget".
+  key         String
+  label       String
+  type        CustomFieldType @default(TEXT)
+  options     String[]        @default([])
+  position    Int             @default(0)
+  createdAt   DateTime        @default(now())
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, key])
+}
+
+model Tag {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  color       String    @default("#64748b")
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  leads       LeadTag[]
+
+  @@unique([workspaceId, name])
+}
+
+model LeadTag {
+  leadId String
+  tagId  String
+  lead   Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([leadId, tagId])
+  @@index([tagId])
+}
+
+/// Lead timeline: notes, stage changes, assignments, edits, imports, system events.
+model Activity {
+  id          String    @id @default(cuid())
+  workspaceId String
+  leadId      String
+  actorId     String?
+  type        String
+  payload     Json      @default("{}")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  actor       User?     @relation("ActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+}
+
+model Task {
+  id          String    @id @default(cuid())
+  workspaceId String
+  leadId      String?
+  assigneeId  String?
+  createdById String?
+  title       String
+  dueAt       DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead        Lead?     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignee    User?     @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, assigneeId, completedAt])
+  @@index([leadId])
+}
+
+enum ScoringOperator {
+  EQUALS
+  NOT_EQUALS
+  CONTAINS
+  GT
+  LT
+  IS_SET
+  IS_NOT_SET
+}
+
+/// Adds `points` to a lead's score when `field operator value` is true.
+/// field: "source" | "email" | "phone" | "company" | "value" | "tag" | "custom:<key>"
+model ScoringRule {
+  id          String          @id @default(cuid())
+  workspaceId String
+  name        String
+  field       String
+  operator    ScoringOperator
+  value       String?
+  points      Int
+  active      Boolean         @default(true)
+  position    Int             @default(0)
+  createdAt   DateTime        @default(now())
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+enum ImportStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+model LeadImport {
+  id          String       @id @default(cuid())
+  workspaceId String
+  createdById String?
+  fileName    String
+  status      ImportStatus @default(PENDING)
+  pipelineId  String
+  stageId     String
+  total       Int          @default(0)
+  processed   Int          @default(0)
+  created     Int          @default(0)
+  merged      Int          @default(0)
+  failed      Int          @default(0)
+  /// First errors only: [{ row, message }]
+  errors      Json         @default("[]")
+  createdAt   DateTime     @default(now())
+  finishedAt  DateTime?
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+// ----------------------------- Phase 2: calendar and booking -----------------------------
+
+/// A user's Google Calendar link (one per user, used in every workspace they belong to).
+model GoogleCalendarConnection {
+  id               String    @id @default(cuid())
+  userId           String    @unique
+  googleEmail      String
+  refreshTokenEnc  String
+  accessTokenEnc   String?
+  accessExpiresAt  DateTime?
+  /// Calendars whose events block booking slots.
+  busyCalendarIds  String[]  @default(["primary"])
+  /// Calendar that new bookings are written to.
+  targetCalendarId String    @default("primary")
+  /// OK | ERROR (e.g. access revoked; the user must reconnect)
+  status           String    @default("OK")
+  lastError        String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Weekly working hours of one member in one workspace.
+/// weeklyHours: { "mon": [{ "start": "09:00", "end": "13:00" }, ...], ..., "sun": [] }
+model AvailabilitySchedule {
+  id          String         @id @default(cuid())
+  workspaceId String
+  userId      String
+  timezone    String
+  weeklyHours Json
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  overrides   DateOverride[]
+
+  @@unique([workspaceId, userId])
+}
+
+/// Different hours (or a day off) on one date. intervals: [] = unavailable all day.
+model DateOverride {
+  id          String               @id @default(cuid())
+  workspaceId String
+  scheduleId  String
+  /// YYYY-MM-DD in the schedule's timezone
+  date        String
+  intervals   Json                 @default("[]")
+  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  schedule    AvailabilitySchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleId, date])
+}
+
+enum LocationType {
+  GOOGLE_MEET
+  PHONE
+  IN_PERSON
+  CUSTOM_LINK
+}
+
+/// A bookable meeting type, e.g. "30-min discovery call". Public URL: /book/<workspace slug>/<slug>
+model EventType {
+  id              String          @id @default(cuid())
+  workspaceId     String
+  slug            String
+  title           String
+  description     String?
+  durationMin     Int
+  bufferBeforeMin Int             @default(0)
+  bufferAfterMin  Int             @default(0)
+  minNoticeMin    Int             @default(240)
+  maxDaysAhead    Int             @default(30)
+  slotStepMin     Int             @default(30)
+  locationType    LocationType    @default(GOOGLE_MEET)
+  /// Address, phone number or link, depending on locationType.
+  locationValue   String?
+  /// Extra booking form questions: [{ id, label, type: "text"|"textarea"|"select", required, options? }]
+  questions       Json            @default("[]")
+  /// Where leads from this booking page go.
+  pipelineId      String?
+  stageId         String?
+  color           String          @default("#3b82f6")
+  active          Boolean         @default(true)
+  position        Int             @default(0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  workspace       Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  hosts           EventTypeHost[]
+  bookings        Booking[]
+
+  @@unique([workspaceId, slug])
+}
+
+/// Team members who take bookings for an event type. With several hosts, bookings are shared out.
+model EventTypeHost {
+  eventTypeId String
+  userId      String
+  eventType   EventType @relation(fields: [eventTypeId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([eventTypeId, userId])
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+model Booking {
+  id               String        @id @default(cuid())
+  workspaceId      String
+  eventTypeId      String?
+  hostUserId       String
+  leadId           String
+  title            String
+  startAt          DateTime
+  endAt            DateTime
+  /// startAt minus buffer before; used by the no-overlap constraint.
+  blockedStart     DateTime
+  /// endAt plus buffer after.
+  blockedEnd       DateTime
+  /// The invitee's timezone (for emails).
+  timezone         String
+  status           BookingStatus @default(CONFIRMED)
+  inviteeName      String
+  inviteeEmail     String?
+  inviteePhone     String?
+  /// WhatsApp the invitee (confirmation and reminders) through the platform's WhatsApp number.
+  notifyWhatsapp   Boolean       @default(false)
+  /// Email the invitee about this booking (confirmations, changes, reminders).
+  notifyInvitee    Boolean       @default(true)
+  answers          Json          @default("{}")
+  notes            String?
+  locationType     LocationType
+  location         String?
+  meetingUrl       String?
+  googleEventId    String?
+  googleCalendarId String?
+  /// SHA-256 of the token in the invitee's reschedule/cancel link.
+  manageTokenHash  String        @unique
+  /// The same token, encrypted, so later emails (reminders, reschedules) can include the link.
+  manageTokenEnc   String
+  /// Calendar invite revision (increments on reschedule).
+  sequence         Int           @default(0)
+  cancelReason     String?
+  cancelledAt      DateTime?
+  createdById      String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  workspace        Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  eventType        EventType?    @relation(fields: [eventTypeId], references: [id], onDelete: SetNull)
+  host             User          @relation("BookingHost", fields: [hostUserId], references: [id])
+  lead             Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  // Plus a Postgres exclusion constraint (raw SQL in the migration): one host can't have two
+  // overlapping CONFIRMED bookings.
+
+  @@index([workspaceId, startAt])
+  @@index([hostUserId, startAt])
+  @@index([leadId])
+}
+
+// ----------------------------- Phase 3: Meta lead ads -----------------------------
+
+/// A workspace's link to Facebook (made by an admin through Facebook Login).
+model MetaConnection {
+  id             String     @id @default(cuid())
+  workspaceId    String     @unique
+  fbUserId       String
+  fbUserName     String?
+  /// Long-lived user token (~60 days). Page tokens derived from it don't expire.
+  userTokenEnc   String
+  tokenExpiresAt DateTime?
+  connectedById  String?
+  /// OK | ERROR
+  status         String     @default("OK")
+  lastError      String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  workspace      Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  pages          MetaPage[]
+
+  @@index([fbUserId])
+}
+
+/// A Facebook Page the admin can manage. `subscribed` = we receive its lead webhooks.
+model MetaPage {
+  id           String         @id @default(cuid())
+  workspaceId  String
+  connectionId String
+  pageId       String
+  name         String
+  pageTokenEnc String
+  subscribed   Boolean        @default(false)
+  lastError    String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection   MetaConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  forms        MetaLeadForm[]
+
+  @@unique([workspaceId, pageId])
+  @@index([pageId])
+}
+
+/// A lead form on a Page, and where its leads go in the CRM.
+/// fieldMapping: { "<question key>": "firstName" | "lastName" | "fullName" | "email" | "phone" | "company" | "custom:<key>" | "ignore" }
+/// questions: [{ key, label, type }] as returned by Meta.
+model MetaLeadForm {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  metaPageId   String
+  formId       String
+  name         String
+  /// Meta's form status (ACTIVE, ARCHIVED, ...)
+  formStatus   String?
+  questions    Json      @default("[]")
+  /// Leads are imported only when active.
+  active       Boolean   @default(false)
+  pipelineId   String?
+  stageId      String?
+  fieldMapping Json      @default("{}")
+  /// Poller checkpoint: leads created after this time are fetched.
+  lastSyncedAt DateTime?
+  lastLeadAt   DateTime?
+  leadCount    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  page         MetaPage  @relation(fields: [metaPageId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, formId])
+  @@index([formId])
+}
+
+/// Every Meta lead id we've processed per workspace, so webhooks and polling never import twice.
+model MetaLeadReceipt {
+  id          String   @id @default(cuid())
+  workspaceId String
+  metaLeadId  String
+  leadId      String?
+  /// created | merged | skipped | failed
+  outcome     String
+  error       String?
+  createdAt   DateTime @default(now())
+
+  @@unique([workspaceId, metaLeadId])
+}
+
+/// Raw webhook deliveries (for debugging and replay).
+model MetaWebhookEvent {
+  id          String    @id @default(cuid())
+  payload     Json
+  /// RECEIVED | PROCESSED | IGNORED | FAILED
+  status      String    @default("RECEIVED")
+  error       String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  @@index([receivedAt])
+}
+
+// ---------------------------------------------------------------- Billing (Razorpay, INR)
+
+enum BillingPeriod {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  /// Created at Razorpay, waiting for the first payment.
+  PENDING
+  ACTIVE
+  /// A renewal payment failed; Razorpay is retrying. Access continues.
+  PAST_DUE
+  /// Razorpay gave up retrying. No access until they pay again.
+  HALTED
+  /// Cancelled; access lasts until currentPeriodEnd.
+  CANCELLED
+  COMPLETED
+}
+
+/// One paid plan per workspace. Workspaces without a row are on their free trial (or it ended).
+model Subscription {
+  id                     String             @id @default(cuid())
+  workspaceId            String             @unique
+  status                 SubscriptionStatus @default(PENDING)
+  period                 BillingPeriod
+  /// Paid users beyond the owner (each costs the extra-user price).
+  extraUsers             Int                @default(0)
+  /// Amount per billing period in paise (plan + extra users).
+  amount                 Int
+  razorpaySubscriptionId String             @unique
+  razorpayPlanId         String
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  /// First successful payment.
+  startedAt              DateTime?
+  cancelledAt            DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  workspace              Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payments               Payment[]
+
+  @@index([status])
+}
+
+/// Every successful charge, for revenue reports and the client's payment history.
+model Payment {
+  id                String        @id @default(cuid())
+  workspaceId       String
+  subscriptionId    String?
+  razorpayPaymentId String        @unique
+  /// In paise.
+  amount            Int
+  currency          String        @default("INR")
+  period            BillingPeriod
+  extraUsers        Int           @default(0)
+  method            String?
+  paidAt            DateTime
+  createdAt         DateTime      @default(now())
+  workspace         Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  subscription      Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, paidAt])
+  @@index([paidAt])
+}
+
+/// Razorpay plans we created, one per (period, extra users, amount), reused across workspaces.
+model BillingPlan {
+  id             String        @id @default(cuid())
+  period         BillingPeriod
+  extraUsers     Int
+  amount         Int
+  razorpayPlanId String        @unique
+  createdAt      DateTime      @default(now())
+
+  @@unique([period, extraUsers, amount])
+}
+
+/// Razorpay webhook deliveries, so a retried event is applied once.
+model RazorpayWebhookEvent {
+  id         String   @id
+  event      String
+  receivedAt DateTime @default(now())
+}
+
+/// Name and email saved at step 1 of sign-up, before a password is chosen, so we keep the contact
+/// even if they never finish. Marked completed when the account is created.
+model SignupLead {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  name        String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+}
+
+/// Free access promised to an email that hasn't signed up yet; applied to their workspace at signup.
+model FreeAccessInvite {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  /// How long the free access lasts once they sign up. Null = no end date.
+  months      Int?
+  note        String?
+  createdAt   DateTime  @default(now())
+  usedAt      DateTime?
+  workspaceId String?
+}
