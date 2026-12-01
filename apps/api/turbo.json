@@ -1,0 +1,15 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // The API and worker both run from dist/. Build it once, before either starts. The API's
+    // dev script then uses nest-cli.dev.json, which doesn't delete dist/ while the worker is
+    // loading from it. Normal builds still clean dist/ and the TypeScript build info.
+    "dev": {
+      "dependsOn": ["build"]
+    },
+    "dev:worker": {
+      "dependsOn": ["build"]
+    }
+  }
+}

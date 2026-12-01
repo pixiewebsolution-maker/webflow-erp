@@ -18,7 +18,7 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
-    "dev": "nest start --watch",
+    "dev": "nest start --watch --config nest-cli.dev.json",
     "dev:worker": "node --watch --watch-preserve-output dist/worker.js",
     "start:worker": "node dist/worker.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
