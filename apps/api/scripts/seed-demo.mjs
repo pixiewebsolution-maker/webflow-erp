@@ -16,7 +16,7 @@ try {
 
 const BASE = process.argv[2] ?? process.env.DEMO_API_URL ?? 'http://localhost:4000/v1';
 const EMAIL = process.env.DEMO_EMAIL ?? 'demo@example.com';
-const PASSWORD = process.env.DEMO_PASSWORD ?? 'wtflo-demo-2026';
+const PASSWORD = process.env.DEMO_PASSWORD ?? 'Wtflo-demo-2026';
 
 let cookie = '';
 let workspaceId = null;
