@@ -8,10 +8,9 @@ const SESSION_COOKIE = "wtflo_session";
  * the API validates it on every request, and the app redirects to /login on any 401.
  */
 export function proxy(request: NextRequest) {
-  // No landing page for now: "/" goes straight to the app, or to sign in when signed out.
+  // "/" is the public homepage for signed-out visitors (Google verification needs one); signed-in users go to the app.
   if (request.nextUrl.pathname === "/") {
-    const target = request.cookies.has(SESSION_COOKIE) ? "/app" : "/login";
-    return NextResponse.redirect(new URL(target, request.url));
+    return request.cookies.has(SESSION_COOKIE) ? NextResponse.redirect(new URL("/app", request.url)) : NextResponse.next();
   }
   if (!request.cookies.has(SESSION_COOKIE)) {
     const login = new URL("/login", request.url);

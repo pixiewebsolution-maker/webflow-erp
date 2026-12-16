@@ -1,9 +1,6 @@
-import { redirect } from "next/navigation";
+import { LandingPage } from "@/components/landing-page";
 
-/**
- * No public landing page for now. proxy.ts already sends signed-out visitors to /login;
- * this sends everyone else into the app. The old page lives in components/landing-page.tsx.
- */
+/** Public homepage. Signed-in visitors never see it: proxy.ts sends them to /app. */
 export default function RootPage() {
-  redirect("/app");
+  return <LandingPage />;
 }

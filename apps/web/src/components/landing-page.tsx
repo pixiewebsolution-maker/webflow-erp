@@ -1,32 +1,34 @@
-import { CalendarDaysIcon, KanbanSquareIcon, MegaphoneIcon, MessageCircleIcon } from "lucide-react";
+import { CalendarDaysIcon, KanbanSquareIcon, ListChecksIcon, MegaphoneIcon } from "lucide-react";
 import Link from "next/link";
+import { COMPANY } from "@/components/legal-page";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 
+// Describe only what the product does today: Google and Meta reviewers compare this page with the app.
 const FEATURES = [
   {
     icon: MegaphoneIcon,
     title: "Meta leads, instantly",
-    body: "Facebook and Instagram lead ads flow straight into your CRM, and qualified leads are sent back to Meta to improve your ads.",
+    body: "Leads from your Facebook and Instagram lead ads arrive in your CRM within seconds, ready to follow up.",
   },
   {
     icon: KanbanSquareIcon,
     title: "Qualify on a board",
-    body: "Drag leads through your own pipeline stages, with scoring and automatic assignment to your team.",
+    body: "Drag leads through your own pipeline stages, score them and assign them to your team.",
   },
   {
     icon: CalendarDaysIcon,
     title: "Bookings without clashes",
-    body: "A booking page that creates leads, syncs with Google Calendar and never double-books.",
+    body: "A booking page that creates leads, offers only the times you are free and adds each meeting to your Google Calendar.",
   },
   {
-    icon: MessageCircleIcon,
-    title: "WhatsApp built in",
-    body: "Message leads and send booking confirmations on WhatsApp, right from the lead.",
+    icon: ListChecksIcon,
+    title: "Follow-ups that happen",
+    body: "Tasks and reminders on every lead, so no enquiry is forgotten.",
   },
 ];
 
-// Not routed for now: "/" sends visitors to sign in (see proxy.ts). Render this from app/page.tsx to bring it back.
+/** Public homepage at "/" for signed-out visitors (see app/page.tsx and proxy.ts). */
 export function LandingPage() {
   return (
     <div className="flex min-h-svh flex-col">
@@ -48,7 +50,7 @@ export function LandingPage() {
           </h1>
           <p className="text-lg text-pretty text-muted-foreground">
             Capture every lead from Meta ads and your booking page, qualify them on one board, book meetings without
-            clashes, and follow up on WhatsApp.
+            clashes, and follow up on time.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button asChild size="lg">
@@ -68,10 +70,25 @@ export function LandingPage() {
             </div>
           ))}
         </section>
+        <section className="flex max-w-3xl flex-col gap-3">
+          <h2 className="text-xl font-semibold">How {COMPANY.product} uses your Google account</h2>
+          <p className="text-pretty text-muted-foreground">
+            You can sign in with Google, which shares your name and email address with us. If you choose to connect Google
+            Calendar, {COMPANY.product} reads when you are busy so your booking page only offers free times, and adds
+            booked meetings to your calendar. We do not use your Google data for advertising, and
+            you can disconnect at any time. Read the details in our{" "}
+            <Link href="/privacy" className="text-foreground underline underline-offset-4">
+              Privacy Policy
+            </Link>
+            .
+          </p>
+        </section>
       </main>
       <footer className="border-t">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-sm text-muted-foreground">
-          <span>© Wtflo CRM</span>
+          <span>
+            © {COMPANY.legalName}. {COMPANY.product} is a product of {COMPANY.legalName}.
+          </span>
           <nav className="flex gap-4">
             <Link href="/privacy" className="hover:text-foreground">Privacy</Link>
             <Link href="/terms" className="hover:text-foreground">Terms</Link>
