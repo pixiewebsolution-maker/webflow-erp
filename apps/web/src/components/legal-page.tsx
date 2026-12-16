@@ -1,6 +1,16 @@
 import Link from "next/link";
 import { Logo } from "@/components/logo";
 
+/** The legal entity that runs Wtflo CRM, as on its Certificate of Incorporation. Used by /privacy and /terms. */
+export const COMPANY = {
+  product: "Wtflo CRM",
+  legalName: "PIXIE WEBS LLP",
+  llpin: "ADB-1524",
+  address: "14/1244 A, Moolamkuzhi, Mattancherry, Kochi, Ernakulam, Kerala 682002, India",
+  email: "pixiewebs01@gmail.com",
+  site: "https://crm.wtflo.com",
+} as const;
+
 export function LegalPage({
   title,
   updated,
