@@ -11,6 +11,22 @@ function allTimezones(): string[] {
   }
 }
 
+/**
+ * Chrome lists some zones by their old names (Asia/Calcutta, not Asia/Kolkata), so people can't
+ * find them. Show the current name instead; the stored value stays what the browser gave.
+ */
+const RENAMED: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata (India)",
+  "Asia/Kolkata": "Asia/Kolkata (India)",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Saigon": "Asia/Ho Chi Minh",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Europe/Kiev": "Europe/Kyiv",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+};
+
+const label = (tz: string) => RENAMED[tz] ?? tz.replaceAll("_", " ");
+
 export function TimezoneSelect({
   id,
   value,
@@ -24,7 +40,8 @@ export function TimezoneSelect({
 }) {
   const zones = useMemo(() => {
     const list = allTimezones();
-    return list.includes(value) ? list : [value, ...list];
+    const withValue = list.includes(value) ? list : [value, ...list];
+    return withValue.toSorted((a, b) => label(a).localeCompare(label(b)));
   }, [value]);
 
   return (
@@ -35,7 +52,7 @@ export function TimezoneSelect({
       <SelectContent className="max-h-72">
         {zones.map((tz) => (
           <SelectItem key={tz} value={tz}>
-            {tz.replaceAll("_", " ")}
+            {label(tz)}
           </SelectItem>
         ))}
       </SelectContent>

@@ -20,9 +20,10 @@ export class MailerService {
       ? nodemailer.createTransport({ jsonTransport: true })
       : env.RESEND_API_KEY
         ? // Resend over SMTP: the API key is the password, the user name is always "resend".
+          // Port 2465 (TLS), not 465: cloud hosts such as DigitalOcean block 25, 465 and 587.
           nodemailer.createTransport({
             host: 'smtp.resend.com',
-            port: 465,
+            port: 2465,
             secure: true,
             auth: { user: 'resend', pass: env.RESEND_API_KEY },
           })
