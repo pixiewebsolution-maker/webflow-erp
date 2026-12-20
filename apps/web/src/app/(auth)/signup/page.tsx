@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldGroup } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
+import { trackPixel } from "@/lib/meta-pixel";
 import { keys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -73,10 +74,18 @@ function SignupFlow() {
     params.get("google") && !fromGoogle ? "That Google sign-in didn't work. Please try again." : null,
   );
   const [googleToken, setGoogleToken] = useState<string | null>(fromGoogle?.token ?? null);
-  // Drop the token from the address bar once read.
+  // Once read, drop the Google token and prefilled email from the address bar, then report the page
+  // view. This order matters: the pixel sends the page address to Meta. (DetailsStep has already
+  // read the email: child effects run first.) Other parameters stay, as ad clicks are matched by them.
   useEffect(() => {
-    if (params.get("google")) window.history.replaceState(null, "", "/signup");
-  }, [params]);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("google") || url.searchParams.has("email")) {
+      url.searchParams.delete("google");
+      url.searchParams.delete("email");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+    trackPixel("PageView");
+  }, []);
 
   return (
     <Card data-auth-wide>
@@ -298,6 +307,7 @@ function CompanyStep({
             body: { ...details, password, workspaceName, logoUrl: logo },
             workspace: false,
           });
+      trackPixel("CompleteRegistration");
       qc.setQueryData(keys.me, me);
       router.replace("/app");
     } catch (e) {

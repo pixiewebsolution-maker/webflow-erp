@@ -8,7 +8,7 @@ const mail = <a href={`mailto:${COMPANY.email}`} className="underline">{COMPANY.
 // Drafted for PIXIE WEBS LLP. Have it reviewed by a lawyer before relying on it.
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 16, 2026">
+    <LegalPage title="Privacy Policy" updated="December 21, 2026">
       <p>
         {COMPANY.product} (&quot;the Service&quot;) is a customer relationship management tool for agencies and
         businesses. It is operated by {COMPANY.legalName} (LLPIN {COMPANY.llpin}), {COMPANY.address} (&quot;we&quot;,
@@ -72,6 +72,7 @@ export default function PrivacyPage() {
         <li>To manage subscriptions and payments.</li>
         <li>To secure the Service, prevent abuse and spam, and meet legal obligations.</li>
         <li>To contact you about your account, billing and important changes to the Service.</li>
+        <li>To measure our own ads, using the Meta Pixel on our homepage and sign-up page (see Cookies below).</li>
       </ul>
       <p>
         We do not sell personal information. We do not use workspace content or lead data for our own marketing, and we
@@ -129,6 +130,10 @@ export default function PrivacyPage() {
         <li>Razorpay, to process payments.</li>
         <li>Our email delivery provider, to send account and booking emails.</li>
         <li>Cloudflare, if bot protection is enabled on booking pages.</li>
+        <li>
+          Meta, through the Meta Pixel on our homepage and sign-up page, to measure our own ads. It is never sent leads,
+          bookings, workspace content or Google user data.
+        </li>
       </ul>
       <p>
         We may also disclose information when required by law or to protect the rights and safety of our users and the
@@ -137,8 +142,15 @@ export default function PrivacyPage() {
 
       <h2>Cookies</h2>
       <p>
-        We use only essential cookies: one keeps you signed in, and a short-lived one protects the Google sign-in step.
-        We do not use advertising or tracking cookies.
+        We use two essential cookies: one keeps you signed in, and a short-lived one protects the Google sign-in step.
+      </p>
+      <p>
+        Our homepage and sign-up page also use the Meta Pixel, which sets advertising cookies. It tells Meta that the
+        page was visited or that an account was created, along with the page address, your IP address and browser
+        details. Meta may link this to your Facebook or Instagram account, and we use it to measure and improve our own
+        ads. We do not send Meta the name, email or other details you type when signing up, and we do not report what
+        you do inside the Service or on booking pages. You can block these cookies in your browser and the Service will
+        still work, or manage how Meta uses this information in your Facebook or Instagram ad settings.
       </p>
 
       <h2>Where data is stored</h2>

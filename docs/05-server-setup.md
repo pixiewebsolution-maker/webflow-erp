@@ -103,6 +103,10 @@ One OAuth client powers both. "Continue with Google" only asks for name and emai
 
 Set `RESEND_API_KEY` in `apps/api/.env` and set `MAIL_FROM` to an address on a domain you've verified in Resend (e.g. `Wtflo CRM <bookings@yourdomain.com>`). Resend then sends every email (sign-up, invites, booking confirmations and reminders) and the `SMTP_*` settings are ignored. Reload the worker: `pm2 reload wtflo-worker`.
 
+### Meta Pixel (optional)
+
+Measures our own ads on the homepage and sign-up page only. Put `NEXT_PUBLIC_META_PIXEL_ID=<pixel id>` in `apps/web/.env.production.local` and rebuild with `pnpm build --force` (the ID is built into the pages, and Turborepo doesn't notice changes to this file). Leave it unset to turn the pixel off. The privacy policy describes exactly what it sends, so update both together.
+
 ### WhatsApp booking messages (optional)
 
 Every booking with a phone number gets a WhatsApp confirmation right away, plus reminders 24 hours, 1 hour and 30 minutes before (alongside the emails). They come from your WhatsApp Business number through the WhatsApp Cloud API.
