@@ -16,6 +16,10 @@ export class GraphError extends Error {
   get isAuth(): boolean {
     return this.code === 190 || this.code === 102 || this.code === 10 || this.code === 200 || this.status === 401;
   }
+  /** Meta refused what we asked for (missing permission or unreadable field), not the token itself. */
+  get isRefusedField(): boolean {
+    return this.code === 10 || this.code === 100 || (this.code !== undefined && this.code >= 200 && this.code <= 299);
+  }
 }
 
 export interface GraphPage {
@@ -43,6 +47,9 @@ export interface GraphLead {
   is_organic?: boolean;
   platform?: string;
 }
+
+const LEAD_FIELDS = 'id,created_time,field_data,form_id,is_organic,platform';
+const LEAD_AD_FIELDS = 'ad_id,adset_id,campaign_id';
 
 /** Facebook Graph API over plain HTTPS. Every token call carries appsecret_proof. */
 @Injectable()
@@ -142,13 +149,18 @@ export class GraphClient {
     return this.all<GraphForm>(`/${pageId}/leadgen_forms`, { fields: 'id,name,status,questions', limit: '100' }, pageToken);
   }
 
-  lead(leadgenId: string, pageToken: string) {
-    return this.request<GraphLead>(
-      'GET',
-      `/${leadgenId}`,
-      { fields: 'id,created_time,field_data,ad_id,adset_id,campaign_id,form_id,is_organic,platform' },
-      pageToken,
-    );
+  /**
+   * One lead. Meta only shares the ad, ad set and campaign ids with apps that have `ads_management`,
+   * so if it refuses them we read the lead again without: the ids are nice to have, the lead is not.
+   */
+  async lead(leadgenId: string, pageToken: string): Promise<GraphLead> {
+    const read = (fields: string) => this.request<GraphLead>('GET', `/${leadgenId}`, { fields }, pageToken);
+    try {
+      return await read(`${LEAD_FIELDS},${LEAD_AD_FIELDS}`);
+    } catch (err) {
+      if (!(err instanceof GraphError) || !err.isRefusedField) throw err;
+      return read(LEAD_FIELDS);
+    }
   }
 
   /** Lead ids on a form created after `sinceUnix` (seconds). */
